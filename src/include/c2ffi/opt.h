@@ -53,6 +53,7 @@ namespace c2ffi {
 
         bool preprocess_only = false;
         bool with_macro_defs = false;
+        bool output_macro_consts = false;
         bool declspec = false;
         bool fail_on_error = false;
         bool warn_as_error = false;

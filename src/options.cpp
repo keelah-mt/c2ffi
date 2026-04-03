@@ -32,13 +32,14 @@
 static char short_opt[] = "I:i:D:M:o:hN:x:A:T:E";
 
 enum {
-    WITH_MACRO_DEFS = CHAR_MAX+1,
-    DECLSPEC        = CHAR_MAX+2,
-    FAIL_ON_ERROR   = CHAR_MAX+3,
-    WARN_AS_ERROR   = CHAR_MAX+4,
-    NOSTDINC        = CHAR_MAX+5,
-    WCHAR_SIZE      = CHAR_MAX+6,
-    ERROR_LIMIT     = CHAR_MAX+7,
+    WITH_MACRO_DEFS     = CHAR_MAX+1,
+    DECLSPEC            = CHAR_MAX+2,
+    FAIL_ON_ERROR       = CHAR_MAX+3,
+    WARN_AS_ERROR       = CHAR_MAX+4,
+    NOSTDINC            = CHAR_MAX+5,
+    WCHAR_SIZE          = CHAR_MAX+6,
+    ERROR_LIMIT         = CHAR_MAX+7,
+    OUTPUT_MACRO_CONSTS = CHAR_MAX+8,
 
     OPTION_MAX
 };
@@ -55,6 +56,7 @@ static struct option options[] = {
     { "arch",        required_argument, 0, 'A' },
     { "templates",   required_argument, 0, 'T' },
     { "std",         required_argument, 0, 'S' },
+    { "output-macro-consts", no_argument, 0, OUTPUT_MACRO_CONSTS },
     { "with-macro-defs", no_argument,   0, WITH_MACRO_DEFS },
     { "declspec",        no_argument,   0, DECLSPEC        },
     { "fail-on-error",   no_argument,   0, FAIL_ON_ERROR   },
@@ -171,6 +173,10 @@ void c2ffi::process_args(config &config, int argc, char *argv[]) {
                 config.with_macro_defs = true;
                 break;
 
+            case OUTPUT_MACRO_CONSTS:
+                config.output_macro_consts = true;
+                break;
+
             case DECLSPEC:
                 config.declspec = true;
                 break;
@@ -261,31 +267,32 @@ void usage(void) {
         "Usage: c2ffi [options ...] FILE\n"
         "\n"
         "Options:\n"
-        "      -I, --include        Add a \"LOCAL\" include path\n"
-        "      -i, --sys-include    Add a <system> include path\n"
-        "      --nostdinc           Disable standard include path\n"
-        "      -D, --driver         Specify an output driver (default: "
+        "      -I, --include         Add a \"LOCAL\" include path\n"
+        "      -i, --sys-include     Add a <system> include path\n"
+        "      --nostdinc            Disable standard include path\n"
+        "      -D, --driver          Specify an output driver (default: "
          << OutputDrivers[0].name << ")\n"
         "\n"
-        "      -o, --output         Specify an output file (default: stdout)\n"
-        "      -M, --macro-file     Specify a file for macro definition output\n"
-        "      --with-macro-defs    Also include #defines for macro definitions\n"
+        "      -o, --output          Specify an output file (default: stdout)\n"
+        "      -M, --macro-file      Specify a file for macro definition output\n"
+        "      --with-macro-defs     Also include #defines for macro definitions\n"
+        "      --output-macro-consts Output macros as constants in the FFI stream\n"
         "\n"
-        "      -N, --namespace      Specify target namespace/package/etc\n"
+        "      -N, --namespace       Specify target namespace/package/etc\n"
         "\n"
-        "      -A, --arch           Specify the target triple for LLVM\n"
-        "                           (default: "
+        "      -A, --arch            Specify the target triple for LLVM\n"
+        "                            (default: "
          << llvm::sys::getDefaultTargetTriple() << ")\n"
-        "      -x, --lang           Specify language (c, c++, objc, objc++)\n"
-        "      --std                Specify the standard (c99, c++0x, c++11, ...)\n"
-        "      --wchar-size=N       Specify wchar_t size (N must be 1, 2, or 4)\n"
+        "      -x, --lang            Specify language (c, c++, objc, objc++)\n"
+        "      --std                 Specify the standard (c99, c++0x, c++11, ...)\n"
+        "      --wchar-size=N        Specify wchar_t size (N must be 1, 2, or 4)\n"
         "\n"
-        "      -E                   Preprocessed output only, a la clang -E\n"
+        "      -E                    Preprocessed output only, a la clang -E\n"
         "\n"
-        "      --declspec           Enable support for Microsoft __declspec extension\n"
-        "      --fail-on-error      Fail command if any compilation error occurs\n"
-        "      --warn-as-error      Treat warnings as errors\n"
-        "      --error-limit=N      Display a maximum of N errors (N must be an integer >= 0)\n"
+        "      --declspec            Enable support for Microsoft __declspec extension\n"
+        "      --fail-on-error       Fail command if any compilation error occurs\n"
+        "      --warn-as-error       Treat warnings as errors\n"
+        "      --error-limit=N       Display a maximum of N errors (N must be an integer >= 0)\n"
         "\n"
         "Drivers: ";
 

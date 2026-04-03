@@ -28,6 +28,7 @@
 namespace c2ffi {
     void process_macros(clang::CompilerInstance &ci, std::ostream &os,
                         const config &config);
+    void process_macros_const_decl(clang::CompilerInstance &ci, OutputDriver& od);
 }
 
 #endif /* C2FFI_MACROS_H */

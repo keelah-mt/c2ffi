@@ -87,6 +87,11 @@ int main(int argc, char *argv[]) {
 
         clang::ParseAST(ci.getPreprocessor(), astc, ci.getASTContext());
         astc->PostProcess();
+
+        if (sys.output_macro_consts) {
+            process_macros_const_decl(ci, *sys.od);
+        }
+
         sys.od->write_footer();
 
         if(sys.macro_output) {

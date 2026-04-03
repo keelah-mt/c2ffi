@@ -19,15 +19,18 @@
     along with c2ffi.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
 #include <string>
 
+#include <clang/Frontend/CompilerInstance.h>
 #include <clang/Lex/LiteralSupport.h>
 #include <clang/Lex/MacroInfo.h>
 #include <clang/Lex/Preprocessor.h>
 #include <clang/Lex/Token.h>
+#include <llvm/ADT/FloatingPointMode.h>
 
 #include "c2ffi.h"
 #include "c2ffi/macros.h"
@@ -140,9 +143,6 @@ static best_guess macro_type(
 end:
     if(owns_seen) delete seen;
 
-    // Pretend it's an int and hope for the best
-    if(result <= tok_ok) return tok_int;
-
     return result;
 }
 
@@ -160,13 +160,16 @@ static std::string macro_to_string(const clang::Preprocessor& pp, const clang::M
 }
 
 static void output_redef(
-    clang::Preprocessor&    pp,
     const char*             name,
-    const clang::MacroInfo* mi,
     const best_guess        type,
     std::ostream&           os)
 {
     using namespace c2ffi;
+
+    if (type == tok_ok || type == tok_invalid) {
+        std::cerr << "Cannot output macro const redef: " << name << ", bad tok: " << type << std::endl;
+        return;
+    }
 
     os << "const ";
 
@@ -178,10 +181,103 @@ static void output_redef(
         case tok_float: os << "double"; break;
         case tok_wide_string: os << "__WCHAR_TYPE__*"; break;
         case tok_string:
-        default: os << "char*"; break;
+        case tok_char:
+        os << "char*"; break;
+        default: break; // just to get rid of the warning
     }
 
     os << " __c2ffi_" << name << " = " << name << ";" << std::endl;
+}
+
+static c2ffi::Type* guess_to_type(
+    const clang::CompilerInstance& ci,
+    const char*              macro_name,
+    const clang::MacroInfo*  mi,
+    best_guess guess,
+    bool &is_string,
+    std::string &value
+) {
+    using namespace c2ffi;
+    using namespace clang;
+
+    Preprocessor&  pp = ci.getPreprocessor();
+    is_string = false;
+
+    if (mi->getNumTokens() != 1) {
+        std::cerr << "Error: macro '" << macro_name << "' is an expression, conversion failed." << std::endl;
+        return nullptr;
+    }
+
+    const Token &t = *mi->tokens_begin();
+    if (guess == tok_string || guess == tok_wide_string) {
+        is_string = true;
+        value = pp.getSpelling(t);
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+            value = value.substr(1, value.size() - 2);
+        }
+    } else {
+        if (t.getKind() != tok::numeric_constant) {
+            std::cerr << "Error: macro '" << macro_name << "' is not a simple numeric literal." << std::endl;
+            return nullptr;
+        }
+
+        llvm::StringRef sr(t.getLiteralData(), t.getLength());
+        NumericLiteralParser parser(sr, t.getLocation(), ci.getSourceManager(), ci.getLangOpts(), ci.getTarget(), ci.getDiagnostics());
+
+        if (parser.hadError) return nullptr;
+
+        if (parser.isIntegerLiteral()) {
+            llvm::APSInt val(64, parser.isUnsigned);
+            parser.GetIntegerValue(val);
+            llvm::SmallString<32> tmp;
+            val.toString(tmp, 10, val.isSigned());
+            value = std::string(tmp.str());
+        } else {
+            llvm::APFloat fval(0.0);
+            parser.GetFloatValue(fval, llvm::RoundingMode::NearestTiesToEven);
+            value = std::to_string(fval.convertToDouble());
+        }
+    }
+
+    const ASTContext& ctx = ci.getASTContext();
+
+    switch (guess) {
+        case tok_unsigned_long_long: return new BasicType(ci, ctx.UnsignedLongLongTy.getTypePtr(), ":unsigned-long-long");
+        case tok_long_long:          return new BasicType(ci, ctx.LongLongTy.getTypePtr(), ":long-long");
+        case tok_unsigned:           return new BasicType(ci, ctx.UnsignedLongTy.getTypePtr(), ":unsigned-long");
+        case tok_int:                return new BasicType(ci, ctx.LongTy.getTypePtr(), ":long");
+        case tok_float:              return new BasicType(ci, ctx.DoubleTy.getTypePtr(), ":double");
+        case tok_string:
+            is_string = true;
+            return new c2ffi::PointerType(
+                ci,
+                ctx.getPointerType(ctx.CharTy).getTypePtr(),
+                new BasicType(ci, ctx.CharTy.getTypePtr(),
+                ":char"));
+        case tok_wide_string:
+            is_string = true;
+            return new c2ffi::PointerType(
+                ci,
+                ctx.getPointerType(ctx.WCharTy).getTypePtr(),
+                new BasicType(ci, ctx.WCharTy.getTypePtr(),
+                ":wchar_t"));
+        case tok_ok: // These are not actual types to be represented
+        case tok_invalid:
+        default:
+            return nullptr;
+    }
+}
+
+static void write_const_decl(const clang::CompilerInstance &ci, const clang::MacroInfo* mi, c2ffi::OutputDriver& od, const char* name, best_guess type) {
+    bool is_string = false;
+    std::string value = "";
+
+    c2ffi::Type* t = guess_to_type(ci, name, mi, type, is_string, value);
+    if (t != nullptr) {
+        od.write_between(); // in theory requires a check in JSON output, but since this should be used after the main output, it should be safe
+        c2ffi::VarDecl vd(name, t, value, false, is_string);
+        od.write(vd);
+    }
 }
 
 void c2ffi::process_macros(clang::CompilerInstance& ci, std::ostream& os, const config& config)
@@ -204,7 +300,30 @@ void c2ffi::process_macros(clang::CompilerInstance& ci, std::ostream& os, const 
                 os << std::endl << "/* " << loc << " */" << std::endl;
                 os << "#define " << name << " " << macro_to_string(pp, mi) << std::endl;
             }
-            output_redef(pp, name, mi, type, os);
+            output_redef(name, type, os);
+        }
+    }
+}
+
+void c2ffi::process_macros_const_decl(clang::CompilerInstance &ci, OutputDriver& od)
+{
+    using namespace c2ffi;
+
+    clang::SourceManager& sm = ci.getSourceManager();
+    clang::Preprocessor&  pp = ci.getPreprocessor();
+
+    for(clang::Preprocessor::macro_iterator i = pp.macro_begin(); i != pp.macro_end(); i++) {
+        const clang::MacroInfo*     mi   = i->getSecond().getLatest()->getMacroInfo();
+        const clang::SourceLocation sl   = mi->getDefinitionLoc();
+        std::string                 loc  = sl.printToString(sm);
+        const char*                 name = (*i).first->getNameStart();
+
+        if(mi->isBuiltinMacro() || loc.substr(0, 10) == "<built-in>") {
+        } else if(mi->isFunctionLike()) {
+        } else if(best_guess type = macro_type(ci, pp, name, mi)) {
+            if (type != tok_invalid && type != tok_ok) {
+                write_const_decl(ci, mi, od, name, type);
+            }
         }
     }
 }
