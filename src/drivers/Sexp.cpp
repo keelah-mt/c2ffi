@@ -187,8 +187,10 @@ namespace c2ffi {
             os() << d.name() << " ";
             write(d.type());
 
-            if(d.value() != "")
-                os() << " " << d.value();
+            if(d.value() != "") {
+                const std::string quote = d.is_string() ? "\"" : "";
+                os() << " " << quote << d.value() << quote;
+            }
 
             os() << ")";
             endl();

@@ -211,51 +211,73 @@ static c2ffi::Type* guess_to_type(
     const Token &t = *mi->tokens_begin();
     if (guess == tok_string || guess == tok_wide_string) {
         is_string = true;
-        value = pp.getSpelling(t);
-        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
-            value = value.substr(1, value.size() - 2);
-        }
+        StringLiteralParser slp(mi->tokens(), pp);
+        if (slp.hadError) return nullptr;
+        value = slp.GetString().str();
     } else {
-        if (t.getKind() != tok::numeric_constant) {
-            std::cerr << "Error: macro '" << macro_name << "' is not a simple numeric literal." << std::endl;
-            return nullptr;
-        }
+        std::string spelling = pp.getSpelling(t);
 
-        llvm::StringRef sr(t.getLiteralData(), t.getLength());
-        NumericLiteralParser parser(sr, t.getLocation(), ci.getSourceManager(), ci.getLangOpts(), ci.getTarget(), ci.getDiagnostics());
+        if (t.getKind() == tok::numeric_constant) {
+            NumericLiteralParser parser(
+                spelling,
+                t.getLocation(),
+                ci.getSourceManager(),
+                ci.getLangOpts(),
+                ci.getTarget(),
+                ci.getDiagnostics()
+            );
 
-        if (parser.hadError) return nullptr;
+            if (parser.hadError) return nullptr;
 
-        if (parser.isIntegerLiteral()) {
-            llvm::APSInt val(64, parser.isUnsigned);
-            parser.GetIntegerValue(val);
+            if (parser.isIntegerLiteral()) {
+                llvm::APSInt val(64, parser.isUnsigned);
+                parser.GetIntegerValue(val);
+                llvm::SmallString<32> tmp;
+                val.toString(tmp, 10, val.isSigned());
+                value = std::string(tmp.str());
+            } else {
+                llvm::APFloat fval(0.0);
+                parser.GetFloatValue(fval, llvm::RoundingMode::NearestTiesToEven);
+                value = std::to_string(fval.convertToDouble());
+            }
+        } else if (t.getKind() == tok::char_constant || t.getKind() == tok::wide_char_constant ||
+                   t.getKind() == tok::utf16_char_constant || t.getKind() == tok::utf32_char_constant) {
+            CharLiteralParser parser(spelling.c_str(), spelling.c_str() + spelling.size(),
+                                     t.getLocation(), pp, t.getKind());
+            if (parser.hadError()) return nullptr;
+
+            llvm::APSInt val(64, true);
+            val = parser.getValue();
             llvm::SmallString<32> tmp;
             val.toString(tmp, 10, val.isSigned());
             value = std::string(tmp.str());
         } else {
-            llvm::APFloat fval(0.0);
-            parser.GetFloatValue(fval, llvm::RoundingMode::NearestTiesToEven);
-            value = std::to_string(fval.convertToDouble());
+            std::cerr << "Error: macro '" << macro_name
+                      << "' is not a simple numeric or character literal." << std::endl;
+            return nullptr;
         }
     }
 
     const ASTContext& ctx = ci.getASTContext();
 
     switch (guess) {
-        case tok_unsigned_long_long: return new BasicType(ci, ctx.UnsignedLongLongTy.getTypePtr(), ":unsigned-long-long");
-        case tok_long_long:          return new BasicType(ci, ctx.LongLongTy.getTypePtr(), ":long-long");
-        case tok_unsigned:           return new BasicType(ci, ctx.UnsignedLongTy.getTypePtr(), ":unsigned-long");
-        case tok_int:                return new BasicType(ci, ctx.LongTy.getTypePtr(), ":long");
-        case tok_float:              return new BasicType(ci, ctx.DoubleTy.getTypePtr(), ":double");
+        case tok_unsigned_long_long:
+            return new BasicType(ci, ctx.UnsignedLongLongTy.getTypePtr(), ":unsigned-long-long");
+        case tok_long_long:
+            return new BasicType(ci, ctx.LongLongTy.getTypePtr(), ":long-long");
+        case tok_unsigned:
+            return new BasicType(ci, ctx.UnsignedLongTy.getTypePtr(), ":unsigned-long");
+        case tok_int:
+            return new BasicType(ci, ctx.LongTy.getTypePtr(), ":long");
+        case tok_float:
+            return new BasicType(ci, ctx.DoubleTy.getTypePtr(), ":double");
         case tok_string:
-            is_string = true;
             return new c2ffi::PointerType(
                 ci,
                 ctx.getPointerType(ctx.CharTy).getTypePtr(),
                 new BasicType(ci, ctx.CharTy.getTypePtr(),
                 ":char"));
         case tok_wide_string:
-            is_string = true;
             return new c2ffi::PointerType(
                 ci,
                 ctx.getPointerType(ctx.WCharTy).getTypePtr(),
